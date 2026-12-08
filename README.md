@@ -52,7 +52,7 @@ Tools built on `powermetrics` need root. WattBar reads the same underlying data 
 
 ## Install
 
-Download the zip from the [latest release](https://github.com/jameseunson/WattBar/releases/latest), unzip, and move `WattBar.app` to `/Applications`. The app is ad-hoc signed (not notarized), so on first launch right-click → **Open** → **Open**, or run `xattr -d com.apple.quarantine WattBar.app`.
+Download `WattBar-1.3.0.zip` from [this fork’s releases](https://github.com/manos/WattBar/releases/latest), unzip it, and move `WattBar.app` to `/Applications`. The app is ad-hoc signed, not notarized. If macOS blocks the first launch, use **System Settings → Privacy & Security → Open Anyway** after trying to open it.
 
 ## Build from source
 
