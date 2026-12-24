@@ -2,6 +2,14 @@ import Darwin
 import Foundation
 import WattBarCore
 
+/// What one sweep says about apps: who is using the CPU and drawing power,
+/// and who is holding memory.
+struct AppUsage: Sendable {
+    /// nil on the first sweep after a reset (no interval to compare against).
+    let power: [AppPower]?
+    let memory: [AppMemory]
+}
+
 /// Gathers the inputs `AppPowerAttributor` needs — an all-process sweep, the
 /// machine-wide busy-tick counter, and process names — and hands them over.
 /// Everything here is a syscall; the arithmetic lives in the core.
@@ -24,12 +32,13 @@ final class AppPowerSampler {
         attributor.reset()
     }
 
-    /// Distributes `budgetWatts` across the top apps by CPU-time share.
-    /// Returns nil on the first call after a reset (no interval to compare
-    /// against) or when `budgetWatts` is unavailable.
-    func sample(budgetWatts: Double?, topCount: Int) -> [AppPower]? {
-        attributor.attribute(
-            procs: sweepProcs(),
+    /// Sweeps every process once and reads both lists off it: `budgetWatts`
+    /// distributed across the top apps by CPU-time share, and the top apps by
+    /// memory footprint.
+    func sample(budgetWatts: Double?, topCount: Int) -> AppUsage {
+        let procs = sweepProcs()
+        let power = attributor.attribute(
+            procs: procs,
             busyTicks: Self.totalBusyTicks(),
             now: .now,
             processorCount: ProcessInfo.processInfo.activeProcessorCount,
@@ -37,6 +46,11 @@ final class AppPowerSampler {
             topCount: topCount,
             name: Self.appName(for:)
         )
+        // After attribute(), which prunes the names of exited processes.
+        let memory = attributor.memoryUsage(
+            procs: procs, topCount: topCount, name: Self.appName(for:)
+        )
+        return AppUsage(power: power, memory: memory)
     }
 
     private func sweepProcs() -> [pid_t: ProcSample] {
@@ -67,7 +81,8 @@ final class AppPowerSampler {
             procs[pid] = ProcSample(
                 ownTime: usage.ri_user_time + usage.ri_system_time,
                 childTime: usage.ri_child_user_time + usage.ri_child_system_time,
-                parent: parent
+                parent: parent,
+                footprintBytes: usage.ri_phys_footprint
             )
         }
         return procs

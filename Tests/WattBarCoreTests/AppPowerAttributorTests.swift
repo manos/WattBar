@@ -12,8 +12,10 @@ struct AppPowerAttributorTests {
         AppPowerAttributor(machToSeconds: 1, ticksPerSecond: 1)
     }
 
-    private func proc(own: UInt64, child: UInt64 = 0, parent: pid_t = 1) -> ProcSample {
-        ProcSample(ownTime: own, childTime: child, parent: parent)
+    private func proc(
+        own: UInt64, child: UInt64 = 0, parent: pid_t = 1, footprint: UInt64 = 0
+    ) -> ProcSample {
+        ProcSample(ownTime: own, childTime: child, parent: parent, footprintBytes: footprint)
     }
 
     private let start = ContinuousClock.now
@@ -52,6 +54,56 @@ struct AppPowerAttributorTests {
         #expect(apps.map(\.name) == ["pid100", "pid200"])
         #expect(apps[0].watts == 7.5)  // 3/4 of 10W
         #expect(apps[1].watts == 2.5)  // 1/4 of 10W
+    }
+
+    @Test("CPU use is a percentage of one core, so a multi-core app can exceed 100")
+    func cpuPercentIsPerCore() {
+        let attributor = makeAttributor()
+        _ = attributor.attribute(
+            procs: [100: proc(own: 0), 200: proc(own: 0)], busyTicks: 0, now: at(0),
+            processorCount: 8, budgetWatts: 10, topCount: 6, name: names()
+        )
+        // Over 2s of wall time: pid 100 burned 3s of CPU, pid 200 burned 1s.
+        let apps = try! #require(attributor.attribute(
+            procs: [100: proc(own: 3), 200: proc(own: 1)], busyTicks: 4, now: at(2),
+            processorCount: 8, budgetWatts: 10, topCount: 6, name: names()
+        ))
+        #expect(apps.map(\.cpuPercent) == [150, 50])
+    }
+
+    @Test("apps are still ranked by CPU use when there is no power to split between them")
+    func cpuRankingDoesNotNeedABudget() {
+        // The energy counters gave nothing to budget against, but the CPU
+        // time is known all the same.
+        for budget in [nil, 0.0] {
+            let attributor = makeAttributor()
+            _ = attributor.attribute(
+                procs: [100: proc(own: 0), 200: proc(own: 0)], busyTicks: 0, now: at(0),
+                processorCount: 8, budgetWatts: budget, topCount: 6, name: names()
+            )
+            let apps = try! #require(attributor.attribute(
+                procs: [100: proc(own: 1), 200: proc(own: 3)], busyTicks: 4, now: at(2),
+                processorCount: 8, budgetWatts: budget, topCount: 6, name: names()
+            ))
+            #expect(apps.map(\.name) == ["pid200", "pid100"])
+            #expect(apps.map(\.cpuPercent) == [150, 50])
+            #expect(apps.map(\.watts) == [0, 0])
+        }
+    }
+
+    @Test("CPU use too slight to show as a tenth of a percent gets no row")
+    func negligibleCPUIsLeftOut() {
+        let attributor = makeAttributor()
+        _ = attributor.attribute(
+            procs: [100: proc(own: 0), 200: proc(own: 0)], busyTicks: 0, now: at(0),
+            processorCount: 8, budgetWatts: 10, topCount: 6, name: names()
+        )
+        // Over 10,000s: pid 100 used 1s (0.01%), pid 200 used 100s (1%).
+        let apps = try! #require(attributor.attribute(
+            procs: [100: proc(own: 1), 200: proc(own: 100)], busyTicks: 101, now: at(10_000),
+            processorCount: 8, budgetWatts: 10, topCount: 6, name: names()
+        ))
+        #expect(apps.map(\.name) == ["pid200"])
     }
 
     @Test("unreadable CPU time stays unattributed rather than being smeared across apps")
@@ -293,5 +345,75 @@ struct AppPowerAttributorTests {
             procs: [100: proc(own: 5)], busyTicks: 10, now: at(1),
             processorCount: 8, budgetWatts: 10, topCount: 6, name: names()
         ) == nil)
+    }
+
+    private let megabyte: UInt64 = 1_048_576
+
+    @Test("memory ranks apps by footprint, largest first, and needs no interval")
+    func memoryRanksByFootprint() {
+        let attributor = makeAttributor()
+        // The very first sweep: a footprint is a level, not a rate.
+        let apps = attributor.memoryUsage(
+            procs: [
+                100: proc(own: 0, footprint: 200 * megabyte),
+                200: proc(own: 0, footprint: 900 * megabyte),
+                300: proc(own: 0, footprint: 50 * megabyte),
+            ],
+            topCount: 2, name: names()
+        )
+        #expect(apps.map(\.name) == ["pid200", "pid100"])
+        #expect(apps.map(\.megabytes) == [900, 200])
+    }
+
+    @Test("memory from processes sharing an app name rolls up into one row")
+    func memoryRollsUpIntoTheApp() {
+        let attributor = makeAttributor()
+        let apps = attributor.memoryUsage(
+            procs: [
+                100: proc(own: 0, footprint: 300 * megabyte),
+                200: proc(own: 0, footprint: 500 * megabyte),
+                300: proc(own: 0, footprint: 600 * megabyte),
+            ],
+            topCount: 6, name: names([100: "Chrome", 200: "Chrome", 300: "Xcode"])
+        )
+        #expect(apps == [
+            AppMemory(name: "Chrome", bytes: 800 * megabyte),
+            AppMemory(name: "Xcode", bytes: 600 * megabyte),
+        ])
+    }
+
+    @Test("a process with no footprint gets no memory row")
+    func emptyFootprintIsLeftOut() {
+        let attributor = makeAttributor()
+        let apps = attributor.memoryUsage(
+            procs: [100: proc(own: 5), 200: proc(own: 0, footprint: megabyte)],
+            topCount: 6, name: names()
+        )
+        #expect(apps.map(\.name) == ["pid200"])
+    }
+
+    @Test("memory and power agree on an app's name, resolving it once between them")
+    func memorySharesTheNameCache() {
+        let attributor = makeAttributor()
+        let calls = Mutex(0)
+        let counting: (pid_t) -> String = { _ in
+            calls.withLock { count in
+                count += 1
+                return "call\(count)"
+            }
+        }
+        _ = attributor.attribute(
+            procs: [100: proc(own: 0, footprint: megabyte)], busyTicks: 0, now: at(0),
+            processorCount: 8, budgetWatts: 10, topCount: 6, name: counting
+        )
+        let memory = attributor.memoryUsage(
+            procs: [100: proc(own: 0, footprint: megabyte)], topCount: 6, name: counting
+        )
+        let power = try! #require(attributor.attribute(
+            procs: [100: proc(own: 1, footprint: megabyte)], busyTicks: 1, now: at(1),
+            processorCount: 8, budgetWatts: 10, topCount: 6, name: counting
+        ))
+        #expect(memory[0].name == power[0].name)
+        #expect(calls.withLock { $0 } == 1)
     }
 }

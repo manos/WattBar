@@ -276,17 +276,29 @@ struct AppReadingsTests {
     @Test("the remainder row makes the section add up to the system total")
     func remainderBalancesTheSection() {
         let readings = PowerMath.appReadings(
-            apps: [AppPower(name: "Xcode", watts: 6), AppPower(name: "Safari", watts: 2)],
+            apps: [AppPower(name: "Xcode", watts: 6, cpuPercent: 150), AppPower(name: "Safari", watts: 2, cpuPercent: 50)],
             intervalSystemWatts: 20
         )
         #expect(readings.map(\.label) == ["Xcode", "Safari", "System & Other"])
         #expect(readings.reduce(0) { $0 + $1.watts } == 20)
     }
 
+    @Test("each app row shows its CPU use; the remainder row is not an app and shows none")
+    func appRowsCarryCPUPercent() {
+        let readings = PowerMath.appReadings(
+            apps: [
+                AppPower(name: "Xcode", watts: 6, cpuPercent: 212.44),
+                AppPower(name: "Safari", watts: 2, cpuPercent: 3.06),
+            ],
+            intervalSystemWatts: 20
+        )
+        #expect(readings.map(\.detail) == ["212.4%", "3.1%", nil])
+    }
+
     @Test("the remainder never goes negative, even if attribution overshoots")
     func remainderIsClampedAtZero() {
         let readings = PowerMath.appReadings(
-            apps: [AppPower(name: "Xcode", watts: 12)], intervalSystemWatts: 10
+            apps: [AppPower(name: "Xcode", watts: 12, cpuPercent: 300)], intervalSystemWatts: 10
         )
         #expect(readings.count == 1)  // no negative "System & Other" row
         #expect(readings.allSatisfy { $0.watts >= 0 })
@@ -295,7 +307,7 @@ struct AppReadingsTests {
     @Test("with no system total there is nothing to balance against")
     func noTotalMeansNoRemainderRow() {
         let readings = PowerMath.appReadings(
-            apps: [AppPower(name: "Xcode", watts: 6)], intervalSystemWatts: nil
+            apps: [AppPower(name: "Xcode", watts: 6, cpuPercent: 150)], intervalSystemWatts: nil
         )
         #expect(readings.map(\.id) == ["Xcode"])
     }

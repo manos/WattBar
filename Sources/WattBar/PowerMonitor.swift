@@ -41,6 +41,8 @@ final class PowerMonitor {
     private(set) var sources: [Reading] = []
     private(set) var appReadings: [Reading] = []
     private(set) var hasAppSample = false
+    /// Top apps by memory footprint; nil until apps have been sampled.
+    private(set) var appMemory: [AppMemory]?
     private(set) var isAvailable = true
 
     var updateInterval: TimeInterval {
@@ -200,6 +202,7 @@ final class PowerMonitor {
             // open on an estimate from whenever sampling last ran.
             appReadings = []
             hasAppSample = false
+            appMemory = nil
         }
     }
 
@@ -219,6 +222,9 @@ final class PowerMonitor {
             appReadings = PowerMath.appReadings(
                 apps: apps, intervalSystemWatts: snapshot.intervalSystemWatts
             )
+        }
+        if let memory = snapshot.appMemory {
+            appMemory = memory
         }
         if let watts = snapshot.systemWatts {
             recordHistory(watts)

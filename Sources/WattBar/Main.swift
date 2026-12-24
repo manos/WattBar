@@ -101,8 +101,9 @@ enum Main {
         }
     }
 
-    /// Prints estimated per-app power over a 2-second window, using the
-    /// same budget-and-remainder path as the panel: `WattBar --apps`
+    /// Prints estimated per-app power and CPU use over a 2-second window,
+    /// using the same budget-and-remainder path as the panel, then the top
+    /// apps by memory: `WattBar --apps`
     private static func apps() async {
         let sampler = SensorSampler()
         await sampler.resetAppBaseline(topCount: cliTopCount)
@@ -118,7 +119,12 @@ enum Main {
         for reading in PowerMath.appReadings(
             apps: apps, intervalSystemWatts: snapshot.intervalSystemWatts
         ) {
-            print(String(format: "%6.2f W  %@", reading.watts, reading.label))
+            let cpu = (reading.detail ?? "").padding(toLength: 7, withPad: " ", startingAt: 0)
+            print(String(format: "%6.2f W  %@  %@", reading.watts, cpu, reading.label))
+        }
+        print("Memory:")
+        for app in snapshot.appMemory ?? [] {
+            print(String(format: "%8.0f MB  %@", app.megabytes, app.name))
         }
     }
 

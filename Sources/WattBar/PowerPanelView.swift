@@ -3,7 +3,14 @@ import SwiftUI
 import WattBarCore
 
 struct PowerPanelView: View {
+    /// What the Apps list is ranked by, and so which figures it shows.
+    private enum AppMetric: String, CaseIterable {
+        case cpu = "CPU"
+        case ram = "RAM"
+    }
+
     @Bindable var monitor: PowerMonitor
+    @AppStorage("appMetric") private var appMetric = AppMetric.cpu
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
     @State private var launchAtLoginError: String?
     @State private var energyMode: EnergyMode?
@@ -271,21 +278,66 @@ struct PowerPanelView: View {
     private var appSection: some View {
         Divider()
         VStack(alignment: .leading, spacing: 6) {
-            Text("Apps (Estimated)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            if !monitor.appReadings.isEmpty {
-                readingGrid(monitor.appReadings)
-            } else if monitor.hasAppSample {
-                Text("No measurable app draw")
-                    .font(.callout)
-                    .foregroundStyle(.tertiary)
-            } else {
-                Text("Estimating…")
-                    .font(.callout)
-                    .foregroundStyle(.tertiary)
+            HStack {
+                Text("Apps")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Picker("Rank Apps By", selection: $appMetric) {
+                    ForEach(AppMetric.allCases, id: \.self) { metric in
+                        Text(metric.rawValue).tag(metric)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+            }
+            switch appMetric {
+            case .cpu: cpuAppList
+            case .ram: memoryAppList
             }
         }
+    }
+
+    /// Busiest first, with the watts that CPU share earns. Watts are split by
+    /// CPU time, so the two columns always rank the same way.
+    @ViewBuilder
+    private var cpuAppList: some View {
+        if !monitor.appReadings.isEmpty {
+            readingGrid(monitor.appReadings, isAppList: true)
+        } else if monitor.hasAppSample {
+            appListPlaceholder("No measurable app activity")
+        } else {
+            appListPlaceholder("Measuring…")
+        }
+    }
+
+    @ViewBuilder
+    private var memoryAppList: some View {
+        if let apps = monitor.appMemory, !apps.isEmpty {
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                ForEach(apps, id: \.name) { app in
+                    GridRow {
+                        rowLabel(app.name, help: nil)
+                        Text(app.megabytes.formatted(.number.precision(.fractionLength(0))) + " MB")
+                            .monospacedDigit()
+                            .gridColumnAlignment(.trailing)
+                    }
+                }
+            }
+            .font(.callout)
+        } else if monitor.appMemory != nil {
+            appListPlaceholder("No readable app memory")
+        } else {
+            appListPlaceholder("Measuring…")
+        }
+    }
+
+    private func appListPlaceholder(_ text: String) -> some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(.tertiary)
     }
 
     @ViewBuilder
@@ -343,37 +395,48 @@ struct PowerPanelView: View {
         """,
     ]
 
-    private func readingGrid(_ readings: [PowerMonitor.Reading]) -> some View {
+    /// - Parameter isAppList: the detail is a figure in its own right (an
+    ///   app's CPU use) rather than an annotation on the watts (a
+    ///   temperature, "charging"), so it is set as prominently as they are;
+    ///   and an app is listed for its CPU use, so a watt estimate too small
+    ///   to show is left blank instead of reading 0.00 W.
+    private func readingGrid(
+        _ readings: [PowerMonitor.Reading], isAppList: Bool = false
+    ) -> some View {
         let hasDetail = readings.contains { $0.detail != nil }
         return Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
             ForEach(readings) { reading in
                 GridRow {
-                    rowLabel(reading)
+                    rowLabel(reading.label, help: Self.rowHelp[reading.id])
                     if hasDetail {
                         Text(reading.detail ?? "")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
+                            .font(isAppList ? .callout : .caption)
+                            .foregroundStyle(isAppList ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
                             .monospacedDigit()
                             .gridColumnAlignment(.trailing)
                     }
-                    Text(String(format: reading.watts < 0.095 ? "%.2f W" : "%.1f W", reading.watts))
-                        .monospacedDigit()
-                        .gridColumnAlignment(.trailing)
+                    Text(
+                        isAppList && reading.watts < PowerMath.minimumAppWatts
+                            ? ""
+                            : String(format: reading.watts < 0.095 ? "%.2f W" : "%.1f W", reading.watts)
+                    )
+                    .monospacedDigit()
+                    .gridColumnAlignment(.trailing)
                 }
             }
         }
         .font(.callout)
     }
 
-    private func rowLabel(_ reading: PowerMonitor.Reading) -> some View {
+    private func rowLabel(_ label: String, help: String?) -> some View {
         HStack(spacing: 4) {
-            Text(reading.label)
+            Text(label)
                 .foregroundStyle(.secondary)
                 // One line keeps the grid tidy, but at accessibility sizes a
                 // single line truncates most app names to nothing readable.
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 .truncationMode(.tail)
-            if let help = Self.rowHelp[reading.id] {
+            if let help {
                 Image(systemName: "info.circle")
                     .font(.caption)
                     .foregroundStyle(.tertiary)

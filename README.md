@@ -22,9 +22,10 @@ The gauge turns amber at 20% and red at 10%. Hover for the exact charge in Compa
 
 ## What’s drawing power?
 
-- **Apps Using Significant Energy** below the graph comes from the recent macOS battery-menu report. The separate **Apps (Estimated)** section estimates watts per app. **Energy Mode** shows Automatic, Low Power, or High Power for the current power source.
+- **Apps Using Significant Energy** below the graph comes from the recent macOS battery-menu report. The separate **Apps** section ranks apps by what they use: **CPU** shows each app's CPU use with its estimated watts, and **RAM** shows its memory in MB. **Energy Mode** shows Automatic, Low Power, or High Power for the current power source.
 - **Live system power** in the menu bar (e.g. `22W`, or `22.5W` with decimals on). Pick a 1, 5, 10, 30, or 60 second update interval. WattBar samples power every second and shows the interval average. Turn on **Include Charging Power** to add watts flowing into the battery to the headline.
 - **Component breakdown**: CPU, GPU, Neural Engine, Memory, Display, Media Engine, and Fabric & I/O power, with CPU/GPU die temperatures, plus a "Rest of System" residual (display backlight, SSD, radios, conversion losses)
+- **Per-app CPU and memory**: the busiest apps by CPU use (percent of one core, as in Activity Monitor) or the largest by memory, switched with the **CPU** / **RAM** buttons. Helper processes roll up into their parent app.
 - **Per-app power estimates**: the activity-driven share of system power (CPU, memory, fabric, and load-dependent overhead) distributed across apps by their share of machine-wide CPU time, including short-lived child processes like compilers, which roll up into their parent app. Apps plus "System & Other" add up to the system total.
 - **Last-hour history**: time-weighted average, peak, and a sparkline chart
 - **Thermal pressure** indicator (Nominal / Fair / Serious / Critical)
@@ -43,6 +44,7 @@ Tools built on `powermetrics` need root. WattBar reads the same underlying data 
 | CPU / GPU / ANE / DRAM power | IOReport "Energy Model" energy counters |
 | CPU / GPU temperature | SMC `Tp*` / `Te*` / `Tg*` sensor keys |
 | Per-app attribution | `proc_pid_rusage` CPU time + child-reap counters, budgeted against the measured activity-driven power (CPU, memory, fabric, load-dependent overhead) |
+| Per-app CPU / memory | `proc_pid_rusage` CPU time over the interval, and physical footprint |
 
 ## Requirements
 
@@ -68,7 +70,7 @@ The binary doubles as a command-line probe:
 ```sh
 bin=WattBar.app/Contents/MacOS/WattBar
 "$bin" --probe         # battery charge, Energy Mode, significant apps, and sensor readings
-"$bin" --apps          # per-app power estimate over 2 seconds
+"$bin" --apps          # per-app CPU use and power estimate over 2 seconds, then memory
 "$bin" --components    # bucketed component breakdown, as shown in the panel
 "$bin" --dump          # every raw SMC power sensor
 "$bin" --login-status  # login item registration state
@@ -80,6 +82,8 @@ bin=WattBar.app/Contents/MacOS/WattBar
 - Memory, fabric, and overhead are split by CPU-time share, a proxy for the actual per-app traffic.
 - GPU, Neural Engine, and Media Engine power has no per-app counter and stays in "System & Other", so GPU-heavy apps are underestimated.
 - "System & Other" is the remainder against the system total: the fixed baseline (backlight, SSD, radios), unattributable component power, and CPU time from privileged system processes (Spotlight, WindowServer, security daemons) that can't be read without root. Apps plus this row account for system draw over the sampling interval; they exclude power going into the battery.
+- An app is listed for its CPU use, so its watts are left blank when the estimate is under 0.01 W.
+- RAM is each app's physical footprint, the figure in Activity Monitor's Memory column, summed over its processes. Only processes WattBar can read without root are counted, so privileged ones (WindowServer, system daemons) are absent.
 - E-core and P-core seconds are weighted equally, so light background apps are slightly overestimated relative to heavy P-core work.
 
 ## Credits

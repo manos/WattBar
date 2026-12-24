@@ -27,14 +27,37 @@ public struct ComponentSample: Sendable {
     }
 }
 
-/// A share of the attributable budget assigned to one app.
+/// A share of the attributable budget assigned to one app, with the CPU use
+/// that earned it.
 public struct AppPower: Sendable {
     public let name: String
     public let watts: Double
+    /// CPU time over the interval as a percentage of one core, the way
+    /// Activity Monitor counts it: an app busy on three cores reads 300.
+    public let cpuPercent: Double
 
-    public init(name: String, watts: Double) {
+    public init(name: String, watts: Double, cpuPercent: Double) {
         self.name = name
         self.watts = watts
+        self.cpuPercent = cpuPercent
+    }
+}
+
+/// The memory one app holds, summed over its processes.
+public struct AppMemory: Sendable, Equatable {
+    public static let bytesPerMegabyte = 1_048_576.0
+
+    public let name: String
+    /// Physical footprint, the figure Activity Monitor's Memory column shows.
+    public let bytes: UInt64
+
+    public init(name: String, bytes: UInt64) {
+        self.name = name
+        self.bytes = bytes
+    }
+
+    public var megabytes: Double {
+        Double(bytes) / Self.bytesPerMegabyte
     }
 }
 
@@ -75,6 +98,10 @@ public enum PowerMath {
     /// Weight cap per history sample, so the gap across a system sleep doesn't
     /// let one stale reading dominate the average.
     public static let maxSampleWeight = 30.0
+
+    /// The smallest per-app estimate, or remainder, worth showing: anything
+    /// less reads as 0.00 W.
+    public static let minimumAppWatts = 0.01
 
     /// How far the component sum may exceed the system total before the two
     /// readings are treated as incoherent rather than as a negative residual.
@@ -210,13 +237,19 @@ public enum PowerMath {
     /// Turns per-app shares into panel rows, with a remainder row so the
     /// section adds up to the system total: the fixed Rest of System floor,
     /// GPU/ANE/media/display power, unreadable privileged processes, and apps
-    /// below the display threshold.
+    /// below the display threshold. Each app row carries its CPU use as the
+    /// detail; the remainder is not an app and has none.
     public static func appReadings(apps: [AppPower], intervalSystemWatts: Double?) -> [PowerReading] {
-        var readings = apps.map { PowerReading(id: $0.name, label: $0.name, watts: $0.watts) }
+        var readings = apps.map {
+            PowerReading(
+                id: $0.name, label: $0.name, watts: $0.watts,
+                detail: String(format: "%.1f%%", $0.cpuPercent)
+            )
+        }
         if let intervalSystemWatts {
             let attributed = apps.reduce(0) { $0 + $1.watts }
             let other = max(0, intervalSystemWatts - attributed)
-            if other >= 0.01 {
+            if other >= minimumAppWatts {
                 readings.append(PowerReading(id: "_other", label: "System & Other", watts: other))
             }
         }

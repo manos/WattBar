@@ -9,16 +9,20 @@ public struct ProcSample: Sendable {
     /// reaped children's accumulated time, mach time units
     public let childTime: UInt64
     public let parent: pid_t
+    /// physical memory footprint, bytes
+    public let footprintBytes: UInt64
 
-    public init(ownTime: UInt64, childTime: UInt64, parent: pid_t) {
+    public init(ownTime: UInt64, childTime: UInt64, parent: pid_t, footprintBytes: UInt64 = 0) {
         self.ownTime = ownTime
         self.childTime = childTime
         self.parent = parent
+        self.footprintBytes = footprintBytes
     }
 }
 
-/// Distributes a watt budget across apps in proportion to each one's share of
-/// machine-wide CPU time since the previous sweep.
+/// Ranks apps by the CPU time they used since the previous sweep, and
+/// distributes a watt budget across them in proportion to each one's share of
+/// machine-wide CPU time.
 ///
 /// Per-process CPU time covers every readable process — including bare CLI
 /// children like compilers, which the kernel's billed-energy counter misses
@@ -64,9 +68,13 @@ public final class AppPowerAttributor {
         nameCache.removeAll(keepingCapacity: true)
     }
 
-    /// Splits `budgetWatts` across the top apps by CPU-time share. Returns nil
-    /// on the first call after a reset (no interval to compare against) or
-    /// when there is no budget to split.
+    /// The smallest CPU use worth a row: anything less shows as 0.0%.
+    public static let minimumCPUPercent = 0.05
+
+    /// The top apps by CPU time, busiest first, with `budgetWatts` split
+    /// across them by CPU-time share. Returns nil on the first call after a
+    /// reset, when there is no interval to compare against. With no budget
+    /// the ranking stands and every app's share of it is zero.
     ///
     /// - Parameter name: resolves a pid to the app it belongs to. Called only
     ///   on a cache miss, since resolving costs a syscall.
@@ -90,9 +98,9 @@ public final class AppPowerAttributor {
         }
 
         guard let previousBusyTicks, busyTicks > previousBusyTicks,
-              let previousSweepTime,
-              let budgetWatts
+              let previousSweepTime
         else { return nil }
+        let budgetWatts = budgetWatts ?? 0
         let busySeconds = Double(busyTicks - previousBusyTicks) / ticksPerSecond
 
         // Physical ceiling on the CPU time attributable to one process in
@@ -148,9 +156,39 @@ public final class AppPowerAttributor {
         guard totalSeconds > 0 else { return nil }
 
         return secondsByApp
-            .map { AppPower(name: $0.key, watts: budgetWatts * $0.value / totalSeconds) }
-            .filter { $0.watts >= 0.01 }
-            .sorted { $0.watts > $1.watts }
+            .map {
+                AppPower(
+                    name: $0.key,
+                    watts: budgetWatts * $0.value / totalSeconds,
+                    cpuPercent: wallSeconds > 0 ? $0.value / wallSeconds * 100 : 0
+                )
+            }
+            .filter { $0.cpuPercent >= Self.minimumCPUPercent }
+            .sorted { $0.cpuPercent > $1.cpuPercent }
+            .prefix(topCount)
+            .map { $0 }
+    }
+
+    /// The top apps by memory footprint, summed over each app's processes.
+    /// A footprint is a level rather than a rate, so unlike attribute() this
+    /// needs no previous sweep. Processes the caller cannot read are simply
+    /// absent from `procs`, and so from the result.
+    ///
+    /// Shares attribute()'s name cache, so an app goes by the same name in
+    /// both lists. Call it after attribute() for the same sweep: that is
+    /// where names of exited processes are pruned.
+    public func memoryUsage(
+        procs: [pid_t: ProcSample],
+        topCount: Int,
+        name: (pid_t) -> String
+    ) -> [AppMemory] {
+        var bytesByApp: [String: UInt64] = [:]
+        for (pid, snapshot) in procs where snapshot.footprintBytes > 0 {
+            bytesByApp[cachedName(for: pid, resolve: name), default: 0] += snapshot.footprintBytes
+        }
+        return bytesByApp
+            .map { AppMemory(name: $0.key, bytes: $0.value) }
+            .sorted { $0.bytes > $1.bytes }
             .prefix(topCount)
             .map { $0 }
     }

@@ -23,6 +23,9 @@ struct PowerSnapshot: Sendable {
     /// nil when apps were not sampled, or when there was no interval to
     /// compare against yet.
     let apps: [AppPower]?
+    /// nil when apps were not sampled. Needs no interval, so it is there on
+    /// the first sweep even when `apps` is not.
+    let appMemory: [AppMemory]?
 }
 
 /// Owns every hardware handle and does all the blocking work: SMC ioctls,
@@ -146,7 +149,7 @@ actor SensorSampler {
             }
         }
 
-        var apps: [AppPower]?
+        var apps: AppUsage?
         if includeApps {
             if !sampledAppsLastSnapshot {
                 resources.appSampler.reset()
@@ -169,7 +172,8 @@ actor SensorSampler {
             batteryPercent: SystemBatteryMenu.chargePercent(),
             sources: sources(from: readings, chargeWatts: chargeWatts),
             components: components,
-            apps: apps
+            apps: apps?.power,
+            appMemory: apps?.memory
         )
     }
 
