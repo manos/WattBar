@@ -34,8 +34,11 @@ final class AppPowerSampler {
 
     /// Sweeps every process once and reads both lists off it: `budgetWatts`
     /// distributed across the top apps by CPU-time share, and the top apps by
-    /// memory footprint.
-    func sample(budgetWatts: Double?, topCount: Int) -> AppUsage {
+    /// memory footprint. `containers` are split out of the app that hosts
+    /// them, and rank alongside the apps.
+    func sample(
+        budgetWatts: Double?, topCount: Int, containers: HostedContainers? = nil
+    ) -> AppUsage {
         let procs = sweepProcs()
         let power = attributor.attribute(
             procs: procs,
@@ -44,11 +47,12 @@ final class AppPowerSampler {
             processorCount: ProcessInfo.processInfo.activeProcessorCount,
             budgetWatts: budgetWatts,
             topCount: topCount,
-            name: Self.appName(for:)
+            name: Self.appName(for:),
+            containers: containers
         )
         // After attribute(), which prunes the names of exited processes.
         let memory = attributor.memoryUsage(
-            procs: procs, topCount: topCount, name: Self.appName(for:)
+            procs: procs, topCount: topCount, name: Self.appName(for:), containers: containers
         )
         return AppUsage(power: power, memory: memory)
     }

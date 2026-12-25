@@ -43,6 +43,12 @@ final class PowerMonitor {
     private(set) var hasAppSample = false
     /// Top apps by memory footprint; nil until apps have been sampled.
     private(set) var appMemory: [AppMemory]?
+    /// The busiest containers; nil until they have been sampled.
+    private(set) var containers: [ContainerUsage]?
+    /// Whether a Docker engine answered the last time apps were sampled.
+    /// Kept while sampling is paused, so the panel's Docker tab does not
+    /// vanish and reappear each time the panel opens.
+    private(set) var hasContainerEngine = false
     private(set) var isAvailable = true
 
     var updateInterval: TimeInterval {
@@ -105,7 +111,7 @@ final class PowerMonitor {
     /// is being kept current. When it isn't, it has already been cleared.
     private var appsSampledLastRefresh = false
 
-    private static let topAppCount = 6
+    private static let topAppCount = 8
     /// How often the power channels are read between refreshes.
     private static let channelSampleInterval: Duration = .seconds(1)
     private static let historyWindow: Duration = .seconds(3600)
@@ -203,6 +209,7 @@ final class PowerMonitor {
             appReadings = []
             hasAppSample = false
             appMemory = nil
+            containers = nil
         }
     }
 
@@ -225,6 +232,12 @@ final class PowerMonitor {
         }
         if let memory = snapshot.appMemory {
             appMemory = memory
+            // appMemory is there exactly when apps were sampled, which is
+            // when the engine was asked.
+            hasContainerEngine = snapshot.containers != nil
+            containers = snapshot.containers.map {
+                ContainerSplit.ranked($0, topCount: Self.topAppCount)
+            }
         }
         if let watts = snapshot.systemWatts {
             recordHistory(watts)

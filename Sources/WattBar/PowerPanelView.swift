@@ -3,10 +3,12 @@ import SwiftUI
 import WattBarCore
 
 struct PowerPanelView: View {
-    /// What the Apps list is ranked by, and so which figures it shows.
+    /// What the Apps list is ranked by, and so which figures it shows; or,
+    /// for Docker, the containers on their own with both figures.
     private enum AppMetric: String, CaseIterable {
         case cpu = "CPU"
         case ram = "RAM"
+        case docker = "Docker"
     }
 
     @Bindable var monitor: PowerMonitor
@@ -283,8 +285,8 @@ struct PowerPanelView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Picker("Rank Apps By", selection: $appMetric) {
-                    ForEach(AppMetric.allCases, id: \.self) { metric in
+                Picker("Rank Apps By", selection: shownMetric) {
+                    ForEach(availableMetrics, id: \.self) { metric in
                         Text(metric.rawValue).tag(metric)
                     }
                 }
@@ -293,11 +295,27 @@ struct PowerPanelView: View {
                 .controlSize(.small)
                 .fixedSize()
             }
-            switch appMetric {
+            switch shownMetric.wrappedValue {
             case .cpu: cpuAppList
             case .ram: memoryAppList
+            case .docker: containerList
             }
         }
+    }
+
+    /// Docker is only on offer while an engine is answering: a tab that can
+    /// never show anything is noise on a Mac without Docker.
+    private var availableMetrics: [AppMetric] {
+        AppMetric.allCases.filter { $0 != .docker || monitor.hasContainerEngine }
+    }
+
+    /// The remembered choice, falling back to CPU while Docker is the choice
+    /// but its engine is not running.
+    private var shownMetric: Binding<AppMetric> {
+        Binding(
+            get: { availableMetrics.contains(appMetric) ? appMetric : .cpu },
+            set: { appMetric = $0 }
+        )
     }
 
     /// Busiest first, with the watts that CPU share earns. Watts are split by
@@ -317,10 +335,10 @@ struct PowerPanelView: View {
     private var memoryAppList: some View {
         if let apps = monitor.appMemory, !apps.isEmpty {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
-                ForEach(apps, id: \.name) { app in
+                ForEach(apps) { app in
                     GridRow {
-                        rowLabel(app.name, help: nil)
-                        Text(app.megabytes.formatted(.number.precision(.fractionLength(0))) + " MB")
+                        rowLabel(app.name, help: Self.help(for: app.kind), kind: app.kind)
+                        Text(Self.megabytesText(app.megabytes))
                             .monospacedDigit()
                             .gridColumnAlignment(.trailing)
                     }
@@ -332,6 +350,47 @@ struct PowerPanelView: View {
         } else {
             appListPlaceholder("Measuring…")
         }
+    }
+
+    /// Every container with both of its figures, since here there is no
+    /// ranking to choose between.
+    @ViewBuilder
+    private var containerList: some View {
+        if let containers = monitor.containers, !containers.isEmpty {
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                ForEach(containers) { container in
+                    GridRow {
+                        rowLabel(container.name, help: nil)
+                        // No figure until there is an interval to measure.
+                        Text(container.cpuPercent.map { String(format: "%.1f%%", $0) } ?? "–")
+                            .monospacedDigit()
+                            .gridColumnAlignment(.trailing)
+                        Text(Self.megabytesText(container.megabytes))
+                            .monospacedDigit()
+                            .gridColumnAlignment(.trailing)
+                    }
+                }
+            }
+            .font(.callout)
+        } else if monitor.containers != nil {
+            appListPlaceholder("No running containers")
+        } else {
+            appListPlaceholder("Measuring…")
+        }
+    }
+
+    private static func megabytesText(_ megabytes: Double) -> String {
+        megabytes.formatted(.number.precision(.fractionLength(0))) + " MB"
+    }
+
+    private static let containerHostHelp = """
+    What is left of this app once its containers are listed on their own: \
+    the virtual machine that runs them (its kernel and file caches) and the \
+    app's own processes.
+    """
+
+    private static func help(for kind: AppKind) -> String? {
+        kind == .containerHost ? containerHostHelp : nil
     }
 
     private func appListPlaceholder(_ text: String) -> some View {
@@ -407,7 +466,11 @@ struct PowerPanelView: View {
         return Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
             ForEach(readings) { reading in
                 GridRow {
-                    rowLabel(reading.label, help: Self.rowHelp[reading.id])
+                    rowLabel(
+                        reading.label,
+                        help: Self.rowHelp[reading.id] ?? Self.help(for: reading.kind),
+                        kind: reading.kind
+                    )
                     if hasDetail {
                         Text(reading.detail ?? "")
                             .font(isAppList ? .callout : .caption)
@@ -428,8 +491,15 @@ struct PowerPanelView: View {
         .font(.callout)
     }
 
-    private func rowLabel(_ label: String, help: String?) -> some View {
+    private func rowLabel(_ label: String, help: String?, kind: AppKind = .app) -> some View {
         HStack(spacing: 4) {
+            if kind == .container {
+                // Among apps, a container needs telling apart from one.
+                Image(systemName: "shippingbox")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .accessibilityLabel("Container")
+            }
             Text(label)
                 .foregroundStyle(.secondary)
                 // One line keeps the grid tidy, but at accessibility sizes a

@@ -85,7 +85,8 @@ public final class AppPowerAttributor {
         processorCount: Int,
         budgetWatts: Double?,
         topCount: Int,
-        name: (pid_t) -> String
+        name: (pid_t) -> String,
+        containers: HostedContainers? = nil
     ) -> [AppPower]? {
         defer {
             previousProcs = procs
@@ -155,14 +156,15 @@ public final class AppPowerAttributor {
         let totalSeconds = max(busySeconds, accountedSeconds)
         guard totalSeconds > 0 else { return nil }
 
-        return secondsByApp
-            .map {
-                AppPower(
-                    name: $0.key,
-                    watts: budgetWatts * $0.value / totalSeconds,
-                    cpuPercent: wallSeconds > 0 ? $0.value / wallSeconds * 100 : 0
-                )
-            }
+        let apps = secondsByApp.map {
+            AppPower(
+                name: $0.key,
+                watts: budgetWatts * $0.value / totalSeconds,
+                cpuPercent: wallSeconds > 0 ? $0.value / wallSeconds * 100 : 0
+            )
+        }
+        // Before the cut to the top rows, so a busy container can earn one.
+        return ContainerSplit.power(apps, containers: containers)
             .filter { $0.cpuPercent >= Self.minimumCPUPercent }
             .sorted { $0.cpuPercent > $1.cpuPercent }
             .prefix(topCount)
@@ -180,14 +182,15 @@ public final class AppPowerAttributor {
     public func memoryUsage(
         procs: [pid_t: ProcSample],
         topCount: Int,
-        name: (pid_t) -> String
+        name: (pid_t) -> String,
+        containers: HostedContainers? = nil
     ) -> [AppMemory] {
         var bytesByApp: [String: UInt64] = [:]
         for (pid, snapshot) in procs where snapshot.footprintBytes > 0 {
             bytesByApp[cachedName(for: pid, resolve: name), default: 0] += snapshot.footprintBytes
         }
-        return bytesByApp
-            .map { AppMemory(name: $0.key, bytes: $0.value) }
+        let apps = bytesByApp.map { AppMemory(name: $0.key, bytes: $0.value) }
+        return ContainerSplit.memory(apps, containers: containers)
             .sorted { $0.bytes > $1.bytes }
             .prefix(topCount)
             .map { $0 }

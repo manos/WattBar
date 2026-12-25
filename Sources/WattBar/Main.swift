@@ -87,7 +87,7 @@ enum Main {
         print("autoRegistered:", UserDefaults.standard.bool(forKey: "didAutoRegisterLoginItem"))
     }
 
-    private static let cliTopCount = 6
+    private static let cliTopCount = 8
     private static let cliWindowSeconds = 2
 
     /// Reads the power channels once a second across the window, as the app
@@ -103,7 +103,7 @@ enum Main {
 
     /// Prints estimated per-app power and CPU use over a 2-second window,
     /// using the same budget-and-remainder path as the panel, then the top
-    /// apps by memory: `WattBar --apps`
+    /// apps by memory and the running containers: `WattBar --apps`
     private static func apps() async {
         let sampler = SensorSampler()
         await sampler.resetAppBaseline(topCount: cliTopCount)
@@ -125,6 +125,18 @@ enum Main {
         print("Memory:")
         for app in snapshot.appMemory ?? [] {
             print(String(format: "%8.0f MB  %@", app.megabytes, app.name))
+        }
+        guard let containers = snapshot.containers else {
+            print("Containers: no Docker engine")
+            return
+        }
+        print("Containers:")
+        for container in ContainerSplit.ranked(containers, topCount: cliTopCount) {
+            let cpu = container.cpuPercent.map { String(format: "%.1f%%", $0) } ?? "-"
+            print(String(
+                format: "%8.0f MB  %@  %@", container.megabytes,
+                cpu.padding(toLength: 7, withPad: " ", startingAt: 0), container.name
+            ))
         }
     }
 

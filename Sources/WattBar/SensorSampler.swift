@@ -26,6 +26,9 @@ struct PowerSnapshot: Sendable {
     /// nil when apps were not sampled. Needs no interval, so it is there on
     /// the first sweep even when `apps` is not.
     let appMemory: [AppMemory]?
+    /// The running containers. nil when apps were not sampled, or when no
+    /// Docker engine answered.
+    let containers: [ContainerUsage]?
 }
 
 /// Owns every hardware handle and does all the blocking work: SMC ioctls,
@@ -53,6 +56,7 @@ actor SensorSampler {
         let energy: EnergyModel?
         let temperatures: TemperatureSensors?
         let appSampler = AppPowerSampler()
+        let containerSampler = ContainerSampler()
 
         init() {
             let smc = SMC()
@@ -150,16 +154,21 @@ actor SensorSampler {
         }
 
         var apps: AppUsage?
+        var containers: HostedContainers?
         if includeApps {
             if !sampledAppsLastSnapshot {
                 resources.appSampler.reset()
+                resources.containerSampler.reset()
             }
+            containers = resources.containerSampler.sample()
             let budget = PowerMath.attributableBudget(
                 components: lastComponents,
                 restFloor: PowerMath.restFloor(restHistory.map(\.watts)),
                 intervalSystemWatts: intervalSystemWatts
             )
-            apps = resources.appSampler.sample(budgetWatts: budget, topCount: topCount)
+            apps = resources.appSampler.sample(
+                budgetWatts: budget, topCount: topCount, containers: containers
+            )
         }
         sampledAppsLastSnapshot = includeApps
 
@@ -173,7 +182,8 @@ actor SensorSampler {
             sources: sources(from: readings, chargeWatts: chargeWatts),
             components: components,
             apps: apps?.power,
-            appMemory: apps?.memory
+            appMemory: apps?.memory,
+            containers: containers?.usage
         )
     }
 
@@ -184,6 +194,8 @@ actor SensorSampler {
         let resources = loadResources()
         resources.appSampler.reset()
         _ = resources.appSampler.sample(budgetWatts: nil, topCount: topCount)
+        resources.containerSampler.reset()
+        _ = resources.containerSampler.sample()
         sampledAppsLastSnapshot = true
     }
 

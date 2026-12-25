@@ -1,17 +1,31 @@
 import Foundation
 
+/// What a row in the Apps list stands for.
+public enum AppKind: Sendable, Equatable {
+    case app
+    /// A container, split out of the app whose VM runs it.
+    case container
+    /// What is left of that app once its containers have been split out.
+    case containerHost
+}
+
 /// One row of the panel: a component, a power source, or an app.
 public struct PowerReading: Identifiable, Sendable {
     public let id: String
     public let label: String
     public let watts: Double
     public var detail: String?
+    /// Only the Apps list has anything but plain apps in it.
+    public var kind: AppKind
 
-    public init(id: String, label: String, watts: Double, detail: String? = nil) {
+    public init(
+        id: String, label: String, watts: Double, detail: String? = nil, kind: AppKind = .app
+    ) {
         self.id = id
         self.label = label
         self.watts = watts
         self.detail = detail
+        self.kind = kind
     }
 }
 
@@ -29,32 +43,48 @@ public struct ComponentSample: Sendable {
 
 /// A share of the attributable budget assigned to one app, with the CPU use
 /// that earned it.
-public struct AppPower: Sendable {
+public struct AppPower: Sendable, Equatable, Identifiable {
     public let name: String
     public let watts: Double
     /// CPU time over the interval as a percentage of one core, the way
     /// Activity Monitor counts it: an app busy on three cores reads 300.
     public let cpuPercent: Double
+    public let kind: AppKind
 
-    public init(name: String, watts: Double, cpuPercent: Double) {
+    public init(name: String, watts: Double, cpuPercent: Double, kind: AppKind = .app) {
         self.name = name
         self.watts = watts
         self.cpuPercent = cpuPercent
+        self.kind = kind
+    }
+
+    public var id: String { AppKind.rowID(name: name, kind: kind) }
+}
+
+extension AppKind {
+    /// A container may share its name with an app; their rows must not
+    /// share an identity. Plain apps keep their bare name.
+    static func rowID(name: String, kind: AppKind) -> String {
+        kind == .container ? "container:\(name)" : name
     }
 }
 
 /// The memory one app holds, summed over its processes.
-public struct AppMemory: Sendable, Equatable {
+public struct AppMemory: Sendable, Equatable, Identifiable {
     public static let bytesPerMegabyte = 1_048_576.0
 
     public let name: String
     /// Physical footprint, the figure Activity Monitor's Memory column shows.
     public let bytes: UInt64
+    public let kind: AppKind
 
-    public init(name: String, bytes: UInt64) {
+    public init(name: String, bytes: UInt64, kind: AppKind = .app) {
         self.name = name
         self.bytes = bytes
+        self.kind = kind
     }
+
+    public var id: String { AppKind.rowID(name: name, kind: kind) }
 
     public var megabytes: Double {
         Double(bytes) / Self.bytesPerMegabyte
@@ -242,8 +272,8 @@ public enum PowerMath {
     public static func appReadings(apps: [AppPower], intervalSystemWatts: Double?) -> [PowerReading] {
         var readings = apps.map {
             PowerReading(
-                id: $0.name, label: $0.name, watts: $0.watts,
-                detail: String(format: "%.1f%%", $0.cpuPercent)
+                id: $0.id, label: $0.name, watts: $0.watts,
+                detail: String(format: "%.1f%%", $0.cpuPercent), kind: $0.kind
             )
         }
         if let intervalSystemWatts {
