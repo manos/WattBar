@@ -295,6 +295,14 @@ struct AppReadingsTests {
         #expect(readings.map(\.detail) == ["212.4%", "3.1%", nil])
     }
 
+    @Test("memory reads in gigabytes, with a second decimal only when the first would read zero")
+    func memoryReadsInGigabytes() {
+        let gigabyte: UInt64 = 1_073_741_824
+        #expect(AppMemory(name: "Safari", bytes: 14 * gigabyte).gigabytesText == "14.0 GB")
+        #expect(AppMemory(name: "Notion", bytes: 2 * gigabyte + gigabyte / 2).gigabytesText == "2.5 GB")
+        #expect(AppMemory(name: "redis", bytes: gigabyte / 16).gigabytesText == "0.06 GB")
+    }
+
     @Test("the remainder never goes negative, even if attribution overshoots")
     func remainderIsClampedAtZero() {
         let readings = PowerMath.appReadings(

@@ -22,7 +22,7 @@ The gauge turns amber at 20% and red at 10%. Hover for the exact charge in Compa
 
 ## What’s drawing power?
 
-- **Apps Using Significant Energy** below the graph comes from the recent macOS battery-menu report. The separate **Apps** section ranks apps by what they use: **CPU** shows each app's CPU use with its estimated watts, and **RAM** shows its memory in MB. With a Docker engine running, a **Docker** tab lists the containers. **Energy Mode** shows Automatic, Low Power, or High Power for the current power source.
+- **Apps Using Significant Energy** below the graph comes from the recent macOS battery-menu report. The separate **Apps** section ranks apps by what they use: **CPU** shows each app's CPU use with its estimated watts, and **RAM** shows its memory in GB. With a Docker engine running, a **Docker** tab lists the containers. **Energy Mode** shows Automatic, Low Power, or High Power for the current power source.
 - **Live system power** in the menu bar (e.g. `22W`, or `22.5W` with decimals on). Pick a 1, 5, 10, 30, or 60 second update interval. WattBar samples power every second and shows the interval average. Turn on **Include Charging Power** to add watts flowing into the battery to the headline.
 - **Component breakdown**: CPU, GPU, Neural Engine, Memory, Display, Media Engine, and Fabric & I/O power, with CPU/GPU die temperatures, plus a "Rest of System" residual (display backlight, SSD, radios, conversion losses)
 - **Per-app CPU and memory**: the busiest apps by CPU use (percent of one core, as in Activity Monitor) or the largest by memory, switched with the **CPU** / **RAM** buttons. Helper processes roll up into their parent app.

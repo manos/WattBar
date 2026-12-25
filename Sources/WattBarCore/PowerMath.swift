@@ -72,6 +72,7 @@ extension AppKind {
 /// The memory one app holds, summed over its processes.
 public struct AppMemory: Sendable, Equatable, Identifiable {
     public static let bytesPerMegabyte = 1_048_576.0
+    public static let bytesPerGigabyte = 1_073_741_824.0
 
     public let name: String
     /// Physical footprint, the figure Activity Monitor's Memory column shows.
@@ -86,8 +87,12 @@ public struct AppMemory: Sendable, Equatable, Identifiable {
 
     public var id: String { AppKind.rowID(name: name, kind: kind) }
 
-    public var megabytes: Double {
-        Double(bytes) / Self.bytesPerMegabyte
+    /// How the Apps list shows it: gigabytes to one decimal, as Activity
+    /// Monitor does, with a second decimal only when the first would read
+    /// zero.
+    public var gigabytesText: String {
+        let gigabytes = Double(bytes) / Self.bytesPerGigabyte
+        return String(format: gigabytes < 0.095 ? "%.2f GB" : "%.1f GB", gigabytes)
     }
 }
 

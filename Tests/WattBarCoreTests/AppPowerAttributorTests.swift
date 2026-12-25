@@ -362,7 +362,7 @@ struct AppPowerAttributorTests {
             topCount: 2, name: names()
         )
         #expect(apps.map(\.name) == ["pid200", "pid100"])
-        #expect(apps.map(\.megabytes) == [900, 200])
+        #expect(apps.map(\.bytes) == [900 * megabyte, 200 * megabyte])
     }
 
     @Test("memory from processes sharing an app name rolls up into one row")

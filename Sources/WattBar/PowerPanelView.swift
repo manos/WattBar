@@ -338,7 +338,7 @@ struct PowerPanelView: View {
                 ForEach(apps) { app in
                     GridRow {
                         rowLabel(app.name, help: Self.help(for: app.kind), kind: app.kind)
-                        Text(Self.megabytesText(app.megabytes))
+                        Text(app.gigabytesText)
                             .monospacedDigit()
                             .gridColumnAlignment(.trailing)
                     }

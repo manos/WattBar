@@ -124,7 +124,8 @@ enum Main {
         }
         print("Memory:")
         for app in snapshot.appMemory ?? [] {
-            print(String(format: "%8.0f MB  %@", app.megabytes, app.name))
+            let figure = app.gigabytesText
+            print(String(repeating: " ", count: max(0, 11 - figure.count)) + figure + "  " + app.name)
         }
         guard let containers = snapshot.containers else {
             print("Containers: no Docker engine")
